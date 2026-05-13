@@ -1,0 +1,51 @@
+name: Deploy Backend to EC2 APP
+
+on:
+  push:
+    branches:
+      - deploy
+
+jobs:
+  build-push-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Build Docker image
+        run: docker build -t ${{ secrets.DOCKER_USERNAME }}/tienda-perritos-backend:latest ./backend
+
+      - name: Push Docker image
+        run: docker push ${{ secrets.DOCKER_USERNAME }}/tienda-perritos-backend:latest
+
+      - name: Deploy backend through EC2 WEB to EC2 APP
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_WEB_HOST }}
+          username: ${{ secrets.EC2_WEB_USER }}
+          key: ${{ secrets.EC2_WEB_KEY }}
+          script: |
+            chmod 400 ~/perritos-key.pem
+            ssh -o StrictHostKeyChecking=no -i ~/perritos-key.pem ubuntu@${{ secrets.APP_PRIVATE_IP }} "
+              sudo docker pull ${{ secrets.DOCKER_USERNAME }}/tienda-perritos-backend:latest &&
+              sudo docker stop tienda-backend || true &&
+              sudo docker rm tienda-backend || true &&
+              sudo docker run -d \
+                --name tienda-backend \
+                -p 3001:3001 \
+                --restart always \
+                -e DB_HOST=${{ secrets.DB_HOST }} \
+                -e DB_USER=${{ secrets.DB_USER }} \
+                -e DB_PASSWORD=${{ secrets.DB_PASSWORD }} \
+                -e DB_NAME=${{ secrets.DB_NAME }} \
+                -e DB_PORT=3306 \
+                ${{ secrets.DOCKER_USERNAME }}/tienda-perritos-backend:latest &&
+              sudo docker ps
+            "
